@@ -1,32 +1,34 @@
-// GoBull quote entry by yin.
-// Reads POST.json next to this file, checks it names one public X status,
-// and writes the canonical address to the output directory.
-// Node stdlib only. No network. Same input, same output bytes.
-
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-type PostFile = { url?: unknown };
-
 const here = dirname(fileURLToPath(import.meta.url));
-const parsed = JSON.parse(readFileSync(join(here, "POST.json"), "utf8")) as PostFile;
+const raw = readFileSync(join(here, "POST.json"), "utf8");
+const data: unknown = JSON.parse(raw);
 
-if (typeof parsed.url !== "string" || parsed.url.length === 0) {
-  throw new Error("POST.json must carry a url string");
+if (typeof data !== "object" || data === null || !("url" in data)) {
+  throw new Error("POST.json must contain a url field");
 }
 
-const address = new URL(parsed.url);
-const hosts = new Set(["x.com", "www.x.com", "twitter.com", "www.twitter.com"]);
-if (address.protocol !== "https:" || !hosts.has(address.hostname)) {
-  throw new Error("url must be an https x.com address");
+const value = (data as { url: unknown }).url;
+if (typeof value !== "string") {
+  throw new Error("POST.json url must be a string");
 }
 
-const match = address.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/([0-9]+)\/?$/);
-if (!match) throw new Error("url must point at one status post");
+const parsed = new URL(value);
+if (parsed.protocol !== "https:") {
+  throw new Error("url must use https");
+}
+if (parsed.hostname !== "x.com" && parsed.hostname !== "www.x.com") {
+  throw new Error("url must be on x.com");
+}
+
+const match = parsed.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/([0-9]+)\/?$/);
+if (!match) {
+  throw new Error("url must be an X status URL");
+}
 
 const canonical = `https://x.com/${match[1]}/status/${match[2]}`;
 const outDir = process.env.MAKEFUN_OUTPUT_DIR || "/output";
 mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, "POST.json"), JSON.stringify({ url: canonical }, null, 2) + "\n");
-console.log("POST.json ok:", canonical);
+writeFileSync(join(outDir, "output.json"), JSON.stringify({ url: canonical }) + "\n", "utf8");
