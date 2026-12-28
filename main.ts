@@ -1,40 +1,67 @@
-// GoBull make.fun builder
-// Reads POST.json beside this file, validates an https x.com status URL,
-// and writes the canonical URL to MAKEFUN_OUTPUT_DIR/output.json and POST.json.
-import fs from "node:fs";
-import path from "node:path";
+// GoBull make.fun: validate the X status URL in POST.json and write its
+// canonical form to MAKEFUN_OUTPUT_DIR/output.json and back to POST.json.
+import { readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const here = path.dirname(fileURLToPath(import.meta.url));
-const inputPath = path.join(here, "POST.json");
-const raw = fs.readFileSync(inputPath, "utf8");
-const data = JSON.parse(raw);
+const here = dirname(fileURLToPath(import.meta.url));
+const postPath = join(here, "POST.json");
 
-if (!data || typeof data.url !== "string") {
-  throw new Error("POST.json must contain a string url");
+function fail(message: string): never {
+  console.error(`Error: ${message}`);
+  process.exit(1);
 }
 
-const parsed = new URL(data.url.trim());
-
-if (parsed.protocol !== "https:") {
-  throw new Error("url must use https");
+let raw: string;
+try {
+  raw = readFileSync(postPath, "utf8");
+} catch {
+  fail(`cannot read POST.json at ${postPath}`);
 }
 
-if (parsed.hostname !== "x.com" && parsed.hostname !== "www.x.com") {
-  throw new Error("url hostname must be x.com");
+let data: unknown;
+try {
+  data = JSON.parse(raw!);
+} catch {
+  fail("POST.json is not valid JSON");
 }
 
-const match = parsed.pathname.match(/^\/([A-Za-z0-9_]+)\/status\/(\d+)\/?$/);
+if (typeof data !== "object" || data === null || !("url" in data)) {
+  fail('POST.json must be an object with a "url" field');
+}
+
+const urlValue = (data as { url: unknown }).url;
+if (typeof urlValue !== "string" || urlValue.trim() === "") {
+  fail('"url" must be a non-empty string');
+}
+
+let parsed: URL;
+try {
+  parsed = new URL(urlValue.trim());
+} catch {
+  fail(`invalid URL: ${urlValue}`);
+}
+
+if (parsed!.protocol !== "https:") {
+  fail("URL must use https");
+}
+if (parsed!.hostname !== "x.com" && parsed!.hostname !== "www.x.com") {
+  fail("URL host must be x.com");
+}
+
+const match = parsed!.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?$/);
 if (!match) {
-  throw new Error("url must be an x.com status URL");
+  fail("URL must match https://x.com/<username>/status/<id>");
 }
 
 const canonical = `https://x.com/${match[1]}/status/${match[2]}`;
-const outputDir = process.env.MAKEFUN_OUTPUT_DIR || here;
-fs.mkdirSync(outputDir, { recursive: true });
+const output = JSON.stringify({ url: canonical }) + "\n";
 
-const payload = JSON.stringify({ url: canonical }) + "\n";
-fs.writeFileSync(path.join(outputDir, "output.json"), payload);
-fs.writeFileSync(path.join(outputDir, "POST.json"), payload);
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR;
+if (outputDir) {
+  mkdirSync(outputDir, { recursive: true });
+  writeFileSync(join(outputDir, "output.json"), output, "utf8");
+}
 
+writeFileSync(postPath, output, "utf8");
 console.log(canonical);
